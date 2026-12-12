@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>systolic_4x4 — ASIC Design Lab &amp; OpenROAD Signoff Explorer</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="chip-badge">Nangate45 · ASIC</div>
+      <div>
+        <h1>systolic_4x4 <span class="sub">4×4 INT8 Systolic Array Matrix Accelerator</span></h1>
+        <p class="meta">45 nm Standard Cell · 400 MHz (2.5 ns) · 15,000 µm² Die (55% Util) · 16,804 Total Cells · 6.8 MB GDSII</p>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="arena">1. Architecture &amp; Wavefront</button>
+      <button class="tab" data-tab="forge">2. Physical Design &amp; Signoff</button>
+      <button class="tab" data-tab="livegui">
+        3. Live OpenROAD GUI
+        <span id="vncDot" class="dot offline" title="Checking tunnel..."></span>
+      </button>
+      <button id="themeToggle" class="btn" type="button" title="Toggle Dark / Light Mode">Dark Mode</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- TAB 1: ARCHITECTURE & WAVEFRONT SIMULATOR -->
+    <section id="tab-arena" class="panel active">
+      <div class="arena-grid">
+        <div class="card controls-card">
+          <div class="card-head">
+            <h2>Simulation Controls</h2>
+            <select id="presetSelect" aria-label="Matrix Preset">
+              <option value="edge">Kernel: Edge Filter (A × B)</option>
+              <option value="identity">Verify: Identity Matrix</option>
+              <option value="attention">AI: INT8 Attention Tile</option>
+              <option value="random">Stress: Random INT8 [-8..8]</option>
+            </select>
+          </div>
+
+          <div class="btn-row">
+            <button id="btnStep" class="btn primary">Step +1 Clock (2.5 ns)</button>
+            <button id="btnPlay" class="btn accent">Auto-Play</button>
+            <button id="btnReset" class="btn">Reset (clear_acc)</button>
+          </div>
+
+          <div class="speed-row">
+            <label for="speedRange">Step Interval:</label>
+            <input id="speedRange" type="range" min="150" max="1000" step="50" value="550" />
+            <span id="speedLabel">550 ms</span>
+          </div>
+
+          <div class="telemetry-grid">
+            <div class="stat">
+              <span class="k">Clock Cycle</span>
+              <span class="v" id="statCycle">0 / 10</span>
+            </div>
+            <div class="stat">
+              <span class="k">Elapsed Time (@400 MHz)</span>
+              <span class="v" id="statTime">0.0 ns</span>
+            </div>
+            <div class="stat">
+              <span class="k">MAC Operations</span>
+              <span class="v" id="statMacs">0 / 64</span>
+            </div>
+            <div class="stat">
+              <span class="k">SRAM Fetch Reduction</span>
+              <span class="v" id="statReuse">0%</span>
+            </div>
+          </div>
+
+          <details class="mat-drawer">
+            <summary>Edit Input Matrices A &amp; B (16 + 16 INT8)</summary>
+            <div class="matrices-wrap">
+              <div class="mat-box">
+                <h3>Input Matrix A (INT8 →)</h3>
+                <div id="matA" class="mat-grid"></div>
+              </div>
+              <div class="mat-box">
+                <h3>Input Matrix B (INT8 ↓)</h3>
+                <div id="matB" class="mat-grid"></div>
+              </div>
+            </div>
+          </details>
+
+          <div class="mat-box output-box">
+            <div class="insp-head">
+              <h3>Output Accumulator Matrix C[4×4] vs Golden A×B</h3>
+              <span id="matrixMatchBadge" class="pill">0 / 16 Settled</span>
+            </div>
+            <div id="matC" class="mat-c-grid"></div>
+          </div>
+
+          <div class="inspector-box">
+            <div class="insp-head">
+              <h3>RTL Bus &amp; Mux Readout (out_sel[3:0])</h3>
+              <span id="inspStatus" class="pill">Click any PE</span>
+            </div>
+            <div class="insp-vals">
+              <span>Selected: <strong id="inspPe">PE[0][0]</strong></span>
+              <span>c_out[19:0]: <strong id="inspCout">0 (0x00000)</strong></span>
+              <span>Golden: <strong id="inspGold">0</strong></span>
+            </div>
+            <div class="insp-vals bus-row">
+              <span>a_vec[31:0]: <strong id="busAvec">0x00000000</strong></span>
+              <span>b_vec[31:0]: <strong id="busBvec">0x00000000</strong></span>
+              <span>valid_out: <strong id="busValid">0</strong></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="right-col">
+          <div class="card array-card">
+            <div class="card-head">
+              <h2>Live 4×4 Systolic Array (pe_mac[0..3][0..3])</h2>
+              <span id="wavePhase" class="pill">IDLE — Press Step or Auto-Play</span>
+            </div>
+            <canvas id="systolicCanvas" width="780" height="540"></canvas>
+            <p class="hint">Row i enters with i-cycle skew; column j enters with j-cycle skew. Click any PE block to inspect its internal pipeline and verify c_out.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card schematic-card spaced-section">
+        <div class="card-head">
+          <h2>Inside One Processing Element (pe_mac) &amp; Real-World Use</h2>
+          <span class="pill">INT8 × INT8 → INT20</span>
+        </div>
+        <div class="pe-explain-grid">
+          <div class="pe-schem">
+            <div class="schem-row"><span class="sig">a_in[7:0] (West)</span> → <span class="blk">DFF</span> → <span class="sig">a_out (East)</span></div>
+            <div class="schem-row"><span class="sig">b_in[7:0] (North)</span> → <span class="blk">DFF</span> → <span class="sig">b_out (South)</span></div>
+            <div class="schem-row"><span class="blk accent-blk">prod[15:0] = a_in × b_in</span> → <span class="blk">acc_out[19:0] &lt;= acc_out + prod</span></div>
+          </div>
+          <ul class="use-list">
+            <li><strong>AI / LLM Inference:</strong> Accelerates quantized INT8 attention and linear layers (TPU-style systolic dataflow).</li>
+            <li><strong>Edge Vision &amp; DSP:</strong> Streams 2D convolution filters and radar beamforming matrices with deterministic 2.5 ns cycle time.</li>
+            <li><strong>Energy Efficiency:</strong> Reuses every fetched operand across 4 chained PEs, cutting SRAM reads by 75%.</li>
+            <li><strong>Why Web GUI + Cloud EDA:</strong> Eliminates multi-GB local Docker/C++ builds on laptops, pairs interactive cycle-by-cycle RTL behavior with physical signoff telemetry, and streams the live OpenROAD 26Q4 layout directly over HTTPS.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: PHYSICAL DESIGN & SIGNOFF -->
+    <section id="tab-forge" class="panel">
+      <div class="forge-grid">
+        <div class="card stage-rail">
+          <h2>ORFS Flow Stages</h2>
+          <div id="stageList" class="stage-list"></div>
+          <div class="layer-box">
+            <h3>Layer Visibility Stack</h3>
+            <div id="layerToggles" class="layer-toggles"></div>
+          </div>
+        </div>
+
+        <div class="forge-main">
+          <div class="card die-card">
+            <div class="card-head">
+              <div>
+                <h2 id="stageTitle">7. Chip Finish &amp; GDSII Mask</h2>
+                <p id="stageSub" class="meta">Core: 15,000 µm² (55% Util) · Full BBox: 165.87 × 163.32 µm · Scroll to zoom · Drag to pan</p>
+              </div>
+              <div class="btn-row compact">
+                <button id="zoomOut" class="btn">-</button>
+                <button id="zoomFit" class="btn">Fit (100%)</button>
+                <button id="zoomIn" class="btn">+</button>
+                <span id="stageBadge" class="pill">6_final.gds</span>
+              </div>
+            </div>
+            <canvas id="dieCanvas" width="880" height="440"></canvas>
+            <div class="die-readout">
+              <span id="dieCursor">Cursor: (0.0 µm, 0.0 µm)</span>
+              <span id="dieInspect">Click any region on the die to inspect block/layer telemetry</span>
+            </div>
+            <p id="stageDesc" class="stage-desc"></p>
+            <div class="metrics-strip" id="stageMetrics"></div>
+          </div>
+
+          <div class="card signoff-card">
+            <div class="card-head">
+              <h2>Verified OpenROAD Signoff Reports &amp; RTL Sources</h2>
+              <div class="subtabs">
+                <button class="subtab active" data-sub="summary">Signoff Tables</button>
+                <button class="subtab" data-sub="rtl">systolic_4x4.v</button>
+                <button class="subtab" data-sub="sdc">constraint.sdc &amp; config.mk</button>
+              </div>
+            </div>
+
+            <div id="sub-summary" class="subpanel active">
+              <div class="tables-grid">
+                <div>
+                  <h3>Cell Type Breakdown (6_report.log)</h3>
+                  <table class="data-table">
+                    <thead><tr><th>Cell Category</th><th>Count</th><th>Area (µm²)</th></tr></thead>
+                    <tbody>
+                      <tr><td>Multi-Input Combinational</td><td>6,779</td><td>11,528.17</td></tr>
+                      <tr><td>Sequential (Flip-Flops)</td><td>533</td><td>2,835.56</td></tr>
+                      <tr><td>Inverters</td><td>419</td><td>222.91</td></tr>
+                      <tr><td>Timing Repair Buffers</td><td>175</td><td>156.41</td></tr>
+                      <tr><td>Clock Buffers</td><td>127</td><td>152.95</td></tr>
+                      <tr><td>Clock Inverters</td><td>36</td><td>25.54</td></tr>
+                      <tr><td>Tap Cells</td><td>296</td><td>78.74</td></tr>
+                      <tr><td>Fill Cells</td><td>8,439</td><td>12,401.45</td></tr>
+                      <tr class="total-row"><td>Total Instances</td><td>16,804</td><td>27,401.72</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div>
+                  <h3>Power, IR Drop, Geometry &amp; Output Artifacts</h3>
+                  <table class="data-table">
+                    <tbody>
+                      <tr><td>OpenROAD Engine</td><td>26Q4-2853-g93e80ffb10 (-GPU +GUI)</td></tr>
+                      <tr><td>Design Die Area</td><td>15,000 µm² (55% utilization)</td></tr>
+                      <tr><td>VDD BBox (Width × Height)</td><td>(1.14, 2.34)–(167.01, 165.66) · 165.87 × 163.32 µm</td></tr>
+                      <tr><td>VDD Net Connections</td><td>16,804 ITerms · 1 BTerm (ROUTED POWER)</td></tr>
+                      <tr><td>Routing Stack</td><td>metal1–metal7 + via1–via6 (Nangate45 LEF)</td></tr>
+                      <tr><td>Total Power (VSS report)</td><td>4.42 × 10⁻³ W (4.42 mW)</td></tr>
+                      <tr><td>Worst-Case IR Drop</td><td>2.59 × 10⁻³ V (0.24% · avg 9.84 × 10⁻⁴ V)</td></tr>
+                      <tr><td>GDSII / OpenDB / DEF</td><td>6_final.gds (6.8 MB, 0 orphans) · 13 MB · 6.7 MB</td></tr>
+                      <tr><td>RC Parasitics / Netlist</td><td>6_final.spef (8.2 MB) · 6_final.v (907 KB)</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div id="sub-rtl" class="subpanel">
+              <pre id="rtlCode" class="code-box"></pre>
+            </div>
+
+            <div id="sub-sdc" class="subpanel">
+              <pre id="sdcCode" class="code-box"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: LIVE OPENROAD GUI -->
+    <section id="tab-livegui" class="panel">
+      <div class="card gui-card">
+        <div class="card-head">
+          <div>
+            <h2>Live OpenROAD 26Q4 GUI (6_final.odb + 6_final.spef)</h2>
+            <p class="meta">Scroll to zoom into standard cells &amp; Metal 1-7 tracks · Drag to pan · Press <strong>F</strong> to fit die</p>
+          </div>
+          <div class="btn-row compact">
+            <a href="/vnc.html?autoconnect=true&resize=scale" target="_blank" class="btn primary">Open Fullscreen Tab ↗</a>
+          </div>
+        </div>
+        <div class="iframe-wrap" id="guiStage">
+          <iframe id="vncFrame" title="Live OpenROAD GUI" src="about:blank"></iframe>
+          <div id="vncOffline" class="gui-fallback" style="display:none;padding:36px;text-align:center;">
+            <p style="font-size:15px;font-weight:600;margin:0 0 8px;">Live OpenROAD 26Q4 VNC Stream Connecting / Reconnecting...</p>
+            <p id="guiStatusText" class="meta" style="margin:0;">Waiting for remote Colab X11 OpenROAD session tunnel.</p>
+          </div>
+        </div>
+        <p id="guiNote" class="hint">Interactive OpenROAD 26Q4 Qt GUI streamed live over X11/WebSocket (scroll to zoom, drag to pan, press F to fit).</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>
